@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.9
+
+- Improved: The Package Manager asks maxpkg.dev much less often. Lists you have already seen, collections and script pages are kept for a while instead of being loaded again, searching waits for you to stop typing, and the automatic update checks run once a day. In an ordinary session it now sends about 40% fewer requests.
+
 ## 2.1.8
 
 - Added: Package descriptions show maxpkg.dev's Before / After comparisons as a slider: drag or click to move the divider, or use the arrow keys, Home and End. Before, the block showed as raw text.
