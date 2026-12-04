@@ -15,8 +15,9 @@ copy over the installed folder except the user's data, restart); the weak points
 
 ## Flow
 
-1. **Check** (`services/self_update.py`): 7 s after every start while *Check Package Manager updates automatically*
-   is on (the interval does not apply); every *Check Updates* (the Manager's header button and the toolbar's MaxPkg
+1. **Check** (`services/self_update.py`): 7 s after a start while *Check Package Manager updates automatically* is
+   on, once a day (`LastRuntimeCheckUtc`; after a failed check the next automatic one waits an hour,
+   `LastRuntimeAttemptUtc`, `domain/schedule.py`); every *Check Updates* (the Manager's header button and the toolbar's MaxPkg
    menu); *Check Manager Updates* in the toolbar's MaxPkg menu (the Package Manager alone); or Settings > Updates >
    *Check for updates*.
    GET `https://api.github.com/repos/.../releases?per_page=15` -> `domain/self_update.parse_releases/select_update`.

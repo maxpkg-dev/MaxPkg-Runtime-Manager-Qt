@@ -91,6 +91,7 @@ class Controller:
         # The previous version stays as <name>.old until the new one has run for a while.
         self._later(30000, lambda: self_update_rules.cleanup_backups(self.root))
         self._later(60000, self.images.prune_disk)
+        self._later(60000, self.runtime.prune_details)
         if updated_from:
             log.success("self-update", "Updated from {} to {}".format(updated_from, version))
             self.runtime.say_self_updated()  # also offers the package updates the last check found

@@ -11,7 +11,7 @@ import os
 import runpy
 import shutil
 
-from ..domain import integrity
+from ..domain import integrity, schedule
 from ..domain import self_update as rules
 from ..qt_compat import QtCore, Signal
 from . import log, max_api, network
@@ -71,8 +71,11 @@ class SelfUpdater(QtCore.QObject):
         return not self.source_checkout()
 
     def check_due(self):
-        """Every start looks for a new version (the interval only rules the package checks)."""
-        return bool(self.runtime.settings.auto_check_runtime)
+        """The automatic check runs once a day; after a failed one the next automatic try waits an hour. The
+        Package Manager's own Check Updates always asks at once."""
+        settings = self.runtime.settings
+        return bool(settings.auto_check_runtime) and schedule.check_due(
+            settings.last_runtime_check_utc, settings.last_runtime_attempt_utc, schedule.RUNTIME_CHECK_HOURS)
 
     def stop(self):
         self._stopped = True
@@ -87,6 +90,8 @@ class SelfUpdater(QtCore.QObject):
         self.state = "checking"
         self.error = ""
         self.changed.emit()
+        self.runtime.settings.last_runtime_attempt_utc = schedule.now_stamp()
+        self.runtime.save_settings("updates")
         target = os.path.join(self.runtime.paths.downloads, "maxpkg-runtime-releases.json")
         self.runtime.network.download(self.releases_url, target,
                                       lambda path, error: self._checked(path, error, manual, report),

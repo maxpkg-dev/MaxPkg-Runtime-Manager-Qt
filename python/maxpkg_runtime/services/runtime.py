@@ -9,9 +9,10 @@ import os
 import re
 import shutil
 import stat
+import time
 import uuid
 
-from ..domain import api, integrity, update_check
+from ..domain import api, integrity, schedule, update_check
 from ..domain.packages import (DIVIDER, Package, arrange_collection, compatible, incompatibility, is_divider, is_newer,
                                merge_visible_order, normalized_order, ordered_for_toolbar, read_mzp_manifest, scan,
                                supported_versions, toolbar_entries, with_brand_divider)
@@ -34,6 +35,7 @@ class Paths:
         self.legacy_settings = os.path.join(self.legacy_root, "settings.ini")
         self.logs = os.path.join(self.data_root, "logs")
         self.image_cache = os.path.join(self.data_root, "cache", "images")
+        self.details_cache = os.path.join(self.data_root, "cache", "details")  # package details, kept a day
         self.downloads = os.path.join(self.data_root, "downloads")
         self.packages = os.path.join(self.data_root, "data", "packages")
 
@@ -104,6 +106,8 @@ class Runtime(QtCore.QObject):
         if migrated:
             log.info("settings", "Imported settings from " + self.paths.legacy_settings)
         self.network = network.NetworkService(self)
+        # The site's logs tell this Manager, its version and the 3ds Max apart from other clients.
+        self.network.user_agent = "MaxPkg-Manager/{} (3ds Max {})".format(version, self.max_year)
         self.packages = []
         self.catalog = CatalogState()
         self.query = DiscoverQuery()
@@ -117,6 +121,10 @@ class Runtime(QtCore.QObject):
         self.checking_updates = False
         self.connection = "unknown"   # online / offline
         self._catalog_ticket = 0
+        # Answers kept so that going back to something already seen sends nothing (schedule.py says how long).
+        self._catalog_cache = {}      # request key -> (monotonic time, api.CatalogPage)
+        self._collections_at = None   # monotonic time of the last collections and categories answers
+        self._categories_at = None
         self._stopped = False
         self.self_update = SelfUpdater(self)  # the Package Manager's own updates
 
@@ -331,11 +339,21 @@ class Runtime(QtCore.QObject):
     def _post(self, request, parse, on_done):
         return self.network.post(self.settings.effective_endpoint, request, parse, on_done)
 
-    def load_collections(self):
+    def load_collections(self, force=False):
+        """Collections and categories for Discover. They change rarely: an answer is used again for
+        schedule.COLLECTIONS_SECONDS, also when the window is closed and opened again; `force` (Refresh) asks at once."""
+        now = time.monotonic()
+        need_collections = force or not schedule.fresh(self._collections_at, now, schedule.COLLECTIONS_SECONDS)
+        need_categories = force or not schedule.fresh(self._categories_at, now, schedule.COLLECTIONS_SECONDS)
+        if not need_collections and not need_categories:
+            self.catalog_changed.emit()
+            return
+
         def done(result, error):
             if error is None:
                 self.catalog.featured_count, self.catalog.collections = result
                 self.catalog.collections_loaded = True
+                self._collections_at = time.monotonic()
             else:
                 log.warning("catalog", "Collections: " + network.describe(error))
             self.catalog_changed.emit()
@@ -343,36 +361,58 @@ class Runtime(QtCore.QObject):
         def categories_done(result, error):
             if error is None:
                 self.catalog.categories = result
+                self._categories_at = time.monotonic()
             else:
                 log.warning("catalog", "Categories: " + network.describe(error))
             self.catalog_changed.emit()
 
-        self._post(api.collections_request(self.max_year, self.version, self.api_channel), api.parse_collections, done)
-        self._post(api.categories_request(self.max_year, self.version, self.api_channel), api.parse_categories,
-                   categories_done)
+        if need_collections:
+            self._post(api.collections_request(self.max_year, self.version, self.api_channel), api.parse_collections,
+                       done)
+        if need_categories:
+            self._post(api.categories_request(self.max_year, self.version, self.api_channel), api.parse_categories,
+                       categories_done)
 
-    def browse(self, query=None):
-        """Load a catalog page for `query` (or the current one). Older responses are dropped."""
+    def browse(self, query=None, force=False):
+        """Load a catalog page for `query` (or the current one). Older responses are dropped. A page seen in the last
+        schedule.CATALOG_SECONDS is shown again from memory (the key is everything the request sends, the service
+        address included); `force` (Refresh) asks at once."""
         if query is not None:
             self.query = query
         query = self.query
         self.network.forget(self._catalog_ticket)
-        self.catalog.loading = True
-        self.catalog_changed.emit()
         request = api.catalog_request(self.max_year, self.version, self.api_channel, query.text, query.category,
                                       query.sort, query.page, query.featured, query.collection)
+        key = (self.settings.effective_endpoint,) + tuple(request.fields)
         max_year = self.max_year
+
+        def show(page):
+            self.catalog.loading = False
+            self.catalog.available = True
+            self.catalog.page = page
+            if page.total_packages >= 0:
+                self.catalog.total_packages = page.total_packages
+            elif not (query.text or query.category or query.featured or query.collection):
+                self.catalog.total_packages = page.total
+            self.connection = "online"
+
+        now = time.monotonic()
+        for saved_key in [saved for saved, (saved_at, _page) in self._catalog_cache.items()
+                          if not schedule.fresh(saved_at, now, schedule.CATALOG_SECONDS)]:
+            del self._catalog_cache[saved_key]
+        kept = None if force else self._catalog_cache.get(key)
+        if kept is not None:
+            show(kept[1])
+            self.catalog_changed.emit()
+            return
+        self.catalog.loading = True
+        self.catalog_changed.emit()
 
         def done(page, error):
             self.catalog.loading = False
             if error is None:
-                self.catalog.available = True
-                self.catalog.page = page
-                if page.total_packages >= 0:
-                    self.catalog.total_packages = page.total_packages
-                elif not (query.text or query.category or query.featured or query.collection):
-                    self.catalog.total_packages = page.total
-                self.connection = "online"
+                self._catalog_cache[key] = (time.monotonic(), page)
+                show(page)
             else:
                 self.catalog.available = False
                 self.catalog.message = network.describe(error)
@@ -383,22 +423,79 @@ class Runtime(QtCore.QObject):
         self._catalog_ticket = self._post(request, lambda text: api.parse_catalog(text, max_year), done)
 
     def load_details(self, package):
+        """A package's online details: from memory, from the disk copy while it is younger than a day and not older
+        than the version `package` shows, else from the service (the answer is kept on disk). When the service cannot
+        be reached, an older disk copy is shown rather than nothing."""
         key = package.guid.lower()
         if key in self.details:
             return self.details[key]
         max_year = self.max_year
+        known = package.latest_version if package.update_available and package.latest_version else package.version
+        kept, age = self._read_details(key, max_year)
+        if kept is not None and age < schedule.DETAILS_SECONDS and not (known and is_newer(known, kept.version)):
+            self.details[key] = kept
+            return kept
 
         def done(result, error):
             if error is None:
-                self.details[key] = result
+                text, parsed = result
+                self.details[key] = parsed
                 self.details_errors.pop(key, None)
+                self._write_details(key, max_year, text)
+            elif kept is not None:
+                log.info("catalog", "Details of {} from the disk copy: {}".format(package.guid, network.describe(error)))
+                self.details[key] = kept
             else:
                 self.details_errors[key] = network.describe(error)
             self.details_changed.emit(package.guid)
 
         self._post(api.details_request(package.slug or package.guid, max_year, self.version, self.api_channel),
-                   lambda text: api.parse_details(text, max_year), done)
+                   lambda text: (text, api.parse_details(text, max_year)), done)
         return None
+
+    def _details_file(self, key, max_year):
+        return os.path.join(self.paths.details_cache, "{}-{}.ini".format(re.sub(r"[^0-9a-z-]", "", key), max_year))
+
+    def _read_details(self, key, max_year):
+        """(details, age in seconds) of the disk copy, or (None, 0)."""
+        path = self._details_file(key, max_year)
+        try:
+            age = time.time() - os.path.getmtime(path)
+            with open(path, "r", encoding="utf-8") as stream:
+                return api.parse_details(stream.read(), max_year), max(0.0, age)
+        except (OSError, ValueError, api.ApiError) as problem:
+            if os.path.exists(path):
+                log.warning("catalog", "Unreadable details copy {}: {}".format(path, problem))
+            return None, 0.0
+
+    def prune_details(self, days=7):
+        """Remove details copies nobody looked at for `days`; returns how many went."""
+        removed = 0
+        limit = time.time() - days * 86400
+        try:
+            names = os.listdir(self.paths.details_cache)
+        except OSError:
+            return 0
+        for name in names:
+            path = os.path.join(self.paths.details_cache, name)
+            try:
+                if os.path.getmtime(path) < limit:
+                    os.remove(path)
+                    removed += 1
+            except OSError:
+                pass
+        return removed
+
+    def _write_details(self, key, max_year, text):
+        path = self._details_file(key, max_year)
+        try:
+            os.makedirs(self.paths.details_cache, exist_ok=True)
+            partial = path + ".part"
+            with open(partial, "w", encoding="utf-8") as stream:
+                stream.write(text)
+            os.replace(partial, path)
+        except OSError as problem:
+            log.warning("catalog", "Details copy not saved: {}".format(problem))
 
     def merged_details(self, guid):
         """Best known information for a package: installed record enriched with online details."""
@@ -437,14 +534,11 @@ class Runtime(QtCore.QObject):
             package.latest_version = latest if package.update_available else package.version
 
     def automatic_check_due(self):
-        if not self.settings.auto_check_packages or not self.settings.last_package_check_utc:
-            return self.settings.auto_check_packages
-        try:
-            last = datetime.datetime.strptime(self.settings.last_package_check_utc[:19], "%Y-%m-%dT%H:%M:%S")
-        except ValueError:
-            return True
-        elapsed = datetime.datetime.utcnow() - last
-        return elapsed.total_seconds() >= self.settings.update_frequency_hours * 3600
+        """The automatic package check runs once per update interval (a day unless the user chose otherwise); after a
+        failed one the next automatic try waits an hour. Check Updates always asks at once."""
+        settings = self.settings
+        return bool(settings.auto_check_packages) and schedule.check_due(
+            settings.last_package_check_utc, settings.last_package_attempt_utc, settings.update_frequency_hours)
 
     def check_updates(self, manual=True):
         """The packages only: the automatic check after start (Check Updates uses check_all_updates)."""
@@ -550,6 +644,8 @@ class Runtime(QtCore.QObject):
         """Ask the service for newer package versions, keep the answer (settings cache, the packages' update links)
         and hand on_result an update_check.PackagesResult."""
         max_year = self.max_year
+        self.settings.last_package_attempt_utc = schedule.now_stamp()
+        self.save_settings("updates")
 
         def done(remote, error):
             if self._stopped:

@@ -23,7 +23,7 @@ from . import log
 
 QtNetwork = importlib.import_module(BINDING + ".QtNetwork")
 
-USER_AGENT = b"MaxPkg-Package-Manager"
+USER_AGENT = "MaxPkg-Manager"  # the Runtime sets "MaxPkg-Manager/<version> (3ds Max <year>)"
 TIMEOUT_MS = 25000
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 CURL_CONNECT_SECONDS = 12
@@ -71,6 +71,7 @@ class NetworkService(QtCore.QObject):
         self.curl = curl_executable()
         self.curl_mode = False  # True after curl worked where Qt did not: later requests go straight to curl
         self.stopped = False
+        self.user_agent = USER_AGENT  # sent with every request, curl's included
 
     # --- system proxy -------------------------------------------------------------------
     def _use_system_proxy(self, url):
@@ -95,7 +96,7 @@ class NetworkService(QtCore.QObject):
     def _request(self, url):
         self._use_system_proxy(url)
         request = QtNetwork.QNetworkRequest(QtCore.QUrl(url))
-        request.setRawHeader(b"User-Agent", USER_AGENT)
+        request.setRawHeader(b"User-Agent", self.user_agent.encode("ascii", "replace"))
         # As a number: PySide6 stores the enum object itself, Qt reads it as ManualRedirectPolicy and stops at GitHub's
         # 302 to its asset server, so a release download came back empty.
         request.setAttribute(QtNetwork.QNetworkRequest.RedirectPolicyAttribute,
@@ -224,7 +225,7 @@ class NetworkService(QtCore.QObject):
                      "--connect-timeout", str(CURL_CONNECT_SECONDS),
                      "--max-time", str(CURL_DOWNLOAD_SECONDS if target else CURL_REQUEST_SECONDS),
                      "--max-filesize", str(max_bytes),
-                     "--user-agent", USER_AGENT.decode("ascii"),
+                     "--user-agent", self.user_agent,
                      "--write-out", "%{http_code}", "--output", output]
         if self._proxy_url:
             arguments += ["--proxy", self._proxy_url]

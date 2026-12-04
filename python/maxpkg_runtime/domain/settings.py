@@ -41,6 +41,9 @@ _FIELDS = (
     ("download_automatically", "Updates", "DownloadAutomatically", "bool", True, None),
     ("last_runtime_check_utc", "Updates", "LastRuntimeCheckUtc", "str", "", None),
     ("last_package_check_utc", "Updates", "LastPackageCheckUtc", "str", "", None),
+    # The last automatic or manual try, successful or not: a failed check waits an hour before the next automatic one.
+    ("last_package_attempt_utc", "Updates", "LastPackageAttemptUtc", "str", "", None),
+    ("last_runtime_attempt_utc", "Updates", "LastRuntimeAttemptUtc", "str", "", None),
     ("package_update_cache", "Updates", "PackageCache", "list", (), None),
     ("manager_last_selection", "Manager", "LastSelection", "str", "", None),
     ("manager_last_tab", "Manager", "LastTab", "choice", "installed", ("discover", "installed", "updates")),

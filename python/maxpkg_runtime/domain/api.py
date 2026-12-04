@@ -14,7 +14,7 @@ from .ini import IniDocument, to_float, to_int
 from .packages import ChangelogEntry, Package, Screenshot, Video, compatible, incompatibility
 
 SORT_MODES = ("popular", "newest", "rating", "downloads", "name")
-PAGE_SIZE = 24
+PAGE_SIZE = 60  # larger pages: fewer catalog requests (the service allows up to 100)
 _RESERVED = ("error", "meta", "catalog", "response", "changelog", "screenshots", "videos")
 
 

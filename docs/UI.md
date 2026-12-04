@@ -43,6 +43,20 @@ Card grids compute their column count from the width (1–4) instead of the fixe
 | Details | `:::compare` blocks in a description (maxpkg.dev's Before / After): a drag-to-compare slider (click, drag, ← → by 5 %, Home / End), labels in the top corners, caption below; code fences and invalid blocks stay text, as on the site | Same as maxpkg.dev |
 | Toolbar | See below | — |
 
+## Asking the MaxPkg service
+
+The service's database has a small monthly allowance, so the Manager never polls (`domain/schedule.py`):
+
+- Automatic package and Package Manager checks: once a day (the package interval is the user's choice, 24 h by
+  default); a failed one waits an hour before the next automatic try. Check Updates always asks at once.
+- Collections and categories: kept 30 minutes, also when the window is closed and opened again.
+- Catalog pages: kept 10 minutes by everything the request sends, so going back to a list sends nothing; 60 per page.
+- Package details: kept on disk a day (`cache/details`), asked again when the catalog shows a newer version; an
+  older copy is shown when the service cannot be reached. Copies unused for a week are removed.
+- Search: after a 500 ms pause, not for one letter, never the same words twice.
+- Refresh (F5) asks again at once. No automatic retries: after an error the Manager waits for the user.
+- User-Agent `MaxPkg-Manager/<version> (3ds Max <year>)` on every request.
+
 ## Toolbar
 
 - Docked: native `QToolBar` in Max's main window, one `QWidgetAction` per button, so Qt's chevron `»`

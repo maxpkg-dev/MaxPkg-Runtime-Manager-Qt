@@ -23,6 +23,17 @@ from .widgets import (BOX_INNER, BOX_OUTLINE, BrandLogo, Button, ClearableDropdo
                       repolish, round_pen, themed_menu, vbox)
 
 MIN_WIDTH = 680
+SEARCH_PAUSE_MS = 500  # Discover searches once typing pauses this long
+SEARCH_MIN_CHARACTERS = 2  # fewer letters search for nothing (an empty box shows everything again)
+
+
+def search_to_send(previous, typed):
+    """The Discover search text to ask the service for, or None: the same words as now, or fewer than
+    SEARCH_MIN_CHARACTERS letters (an empty box is sent: it shows everything again)."""
+    text = (typed or "").strip()
+    if text == (previous or "").strip() or 0 < len(text) < SEARCH_MIN_CHARACTERS:
+        return None
+    return text
 HEADER_ICON_ONLY = 850  # 720 in the HTML Manager; the header now also holds the window and Support buttons
 DISCOVER_SORTS = (("popular", "Popular"), ("newest", "Newest"), ("rating", "Rating"), ("downloads", "Downloads"),
                   ("name", "Name"))
@@ -726,7 +737,7 @@ class ManagerWindow(QtWidgets.QWidget):
         self._toasts = []
         self._search_timer = QtCore.QTimer(self)
         self._search_timer.setSingleShot(True)
-        self._search_timer.setInterval(350)
+        self._search_timer.setInterval(SEARCH_PAUSE_MS)
         self._search_timer.timeout.connect(self._run_discover_search)
         self._geometry_timer = QtCore.QTimer(self)  # moves/resizes are saved shortly after they stop
         self._geometry_timer.setSingleShot(True)
@@ -912,9 +923,10 @@ class ManagerWindow(QtWidgets.QWidget):
             self.search.clear()
 
     def refresh_all(self):
+        """Refresh (F5): asks the service at once, without the answers kept from before."""
         self.runtime.scan()
-        self.runtime.load_collections()
-        self.runtime.browse()
+        self.runtime.load_collections(force=True)
+        self.runtime.browse(force=True)
         self.images.retry_failed()
 
     def disconnect_all(self):
@@ -1304,9 +1316,10 @@ class ManagerWindow(QtWidgets.QWidget):
         if self.tab != "discover":
             return
         query = self.runtime.query.copy()
-        if query.text == self.search.text().strip():
-            return
-        query.text = self.search.text().strip()
+        text = search_to_send(query.text, self.search.text())
+        if text is None:
+            return  # the same words again, or too few to search for: nothing is sent
+        query.text = text
         query.page = 1
         self.runtime.browse(query)
 
